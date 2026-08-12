@@ -116,22 +116,75 @@ func splitSections(src string) []section {
 	return out
 }
 
-// SplitDocument returns one chunk per heading section.
+// splitParagraphs keeps blank-line separators attached to the preceding
+// paragraph so the concatenation of the parts equals the input text.
+func splitParagraphs(text string) []string {
+	var out []string
+	var cur strings.Builder
+	for _, line := range strings.SplitAfter(text, "\n") {
+		if line == "" {
+			continue
+		}
+		cur.WriteString(line)
+		if strings.TrimSpace(line) == "" {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+// splitSection packs paragraphs until the budget would overflow. A paragraph
+// larger than the budget is emitted whole rather than cut mid-sentence.
+func splitSection(sec section, maxChars int) []Chunk {
+	var out []Chunk
+	var buf strings.Builder
+	start := sec.start
+	cursor := sec.start
+	for _, part := range splitParagraphs(sec.text) {
+		if buf.Len() > 0 && buf.Len()+len(part) > maxChars {
+			out = append(out, Chunk{
+				Heading: sec.heading,
+				Level:   sec.level,
+				Start:   start,
+				End:     cursor,
+				Chars:   buf.Len(),
+				Text:    buf.String(),
+			})
+			buf.Reset()
+			start = cursor
+		}
+		buf.WriteString(part)
+		cursor += len(part)
+	}
+	if buf.Len() > 0 {
+		out = append(out, Chunk{
+			Heading: sec.heading,
+			Level:   sec.level,
+			Start:   start,
+			End:     cursor,
+			Chars:   buf.Len(),
+			Text:    buf.String(),
+		})
+	}
+	return out
+}
+
+// SplitDocument chunks a Markdown document into heading-aware records that fit
+// the byte budget.
 func SplitDocument(path, src string, maxChars int) ([]Chunk, error) {
 	if maxChars <= 0 {
 		return nil, ErrMaxChars
 	}
 	var chunks []Chunk
 	for _, sec := range splitSections(src) {
-		chunks = append(chunks, Chunk{
-			Path:    path,
-			Heading: sec.heading,
-			Level:   sec.level,
-			Start:   sec.start,
-			End:     sec.end,
-			Chars:   len(sec.text),
-			Text:    sec.text,
-		})
+		chunks = append(chunks, splitSection(sec, maxChars)...)
+	}
+	for i := range chunks {
+		chunks[i].Path = path
 	}
 	return chunks, nil
 }
